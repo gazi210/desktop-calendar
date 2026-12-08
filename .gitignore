@@ -1,0 +1,18 @@
+# 运行时自动生成的文件
+config.ini
+pin_log.txt
+hta_log.txt
+tool_pin.ps1
+tool_single.ps1
+
+# notes 运行时数据（仅保留目录说明文件）
+notes/*
+!notes/存储说明.txt
+
+# Windows / 编辑器杂项
+Thumbs.db
+desktop.ini
+*.lnk
+.DS_Store
+.idea/
+.vscode/

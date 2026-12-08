@@ -1,0 +1,1589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Desktop Calendar</title>
+<HTA:APPLICATION
+  ID="oCalendar"
+  APPLICATIONNAME="Desktop Calendar"
+  BORDER="none"
+  CAPTION="no"
+  SHOWINTASKBAR="no"
+  SINGLEINSTANCE="yes"
+  SYSMENU="no"
+  INNERBORDER="no"
+  SCROLL="no"
+  CONTEXTMENU="no"
+  SELECTION="no"
+  MAXIMIZEBUTTON="no"
+  MINIMIZEBUTTON="no"
+/>
+<script language="javascript">
+/* 屏外梳妆（v18）：文档解析的第一时间把窗口移出屏幕，去边框/尺寸校准全部在屏幕外完成，
+   onload 读到置底脚本“就绪”日志后再一次性移入最终位置，用户不会看到白边或跳变。
+   -32000 是 Windows 最小化窗口惯用的屏外坐标，任何显示器都不会落在可视区域。*/
+(function(){
+  function parkOffscreen(){ try{ window.moveTo(-32000, -32000); }catch(e){} }
+  parkOffscreen();
+  if(window.attachEvent){ window.attachEvent("onload", parkOffscreen); }
+  setTimeout(parkOffscreen, 0);
+  setTimeout(parkOffscreen, 60);
+})();
+</script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body {
+    width:100%; height:100%; overflow:hidden;
+    background:#141d2b; color:#e6edf5;
+    font-family:"Microsoft YaHei","微软雅黑",sans-serif; font-size:12px;
+  }
+  button { font-family:inherit; }
+
+  /* ---------- 标题栏 ---------- */
+  #titleBar {
+    position:absolute; left:0; top:0; right:0; height:50px;
+    background:#182334; border-bottom:1px solid #2b3c52;
+    cursor:move; -webkit-user-select:none; user-select:none;
+  }
+  #titleBar .tb-left { position:absolute; left:12px; top:0; height:50px; line-height:50px; }
+  #titleBar .tb-right { position:absolute; right:10px; top:0; height:50px; line-height:50px; }
+  .tbtn {
+    display:inline-block; min-width:40px; height:36px; padding:0 10px; margin-right:6px;
+    background:transparent; border:1px solid transparent; border-radius:5px;
+    color:#c6d4e6; font-size:19px; font-weight:normal; line-height:34px;
+    cursor:pointer; vertical-align:middle; text-align:center;
+  }
+  .tbtn.icon-btn { min-width:42px; padding:0; }
+  .tbtn svg { width:24px; height:24px; display:inline-block; vertical-align:middle; }
+  .tbtn:hover { background:#24364e; border-color:#35506f; color:#fff; }
+  #ymTitle { display:inline-block; min-width:158px; text-align:center; font-size:19px; font-weight:bold; color:#f0f5fb; vertical-align:middle; }
+  #btnToday { font-size:19px !important; font-weight:normal; min-width:58px; }
+
+  /* ---------- 日历主体 ---------- */
+  #calWrap { position:absolute; left:0; top:50px; right:0; bottom:14px; }
+  table.cal { width:100%; height:100%; border-collapse:collapse; table-layout:fixed; }
+  table.cal tbody tr { height:16.66%; }
+  table.cal th {
+    height:30px; background:#172232; color:#9fb3cc; font-weight:normal;
+    border:1px solid #2b3c52; font-size:12px;
+  }
+  table.cal th.weekend { color:#e58b8b; }
+  table.cal td {
+    border:1px solid #26354a; vertical-align:top; padding:3px 4px;
+    background:#141d2b; overflow:hidden; cursor:default;
+  }
+  table.cal td.other { background:#111927; }
+  .dnum { display:inline-block; min-width:24px; height:24px; line-height:24px; text-align:center; font-size:16px; color:#e6edf5; }
+  .dnum.we { color:#e58b8b; }
+  .dnum.ot { color:#56677d; }
+  .dnum.today { background:#2f7de1; color:#fff; border-radius:50%; font-weight:bold; }
+  .dfest { display:block; height:16px; line-height:16px; padding-left:2px; color:#6fb1ff; font-size:11px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  td.other .dfest { color:#4d627c; }
+  /* 事件滚动容器：普通静态块，高度由 JS 按像素设置，兼容 IE 表格布局 */
+  .evt-box {
+    overflow-x:hidden; overflow-y:auto;
+    scrollbar-base-color:#2b3c52; scrollbar-face-color:#3a5373;
+    scrollbar-arrow-color:#9fb3cc; scrollbar-track-color:#141d2b;
+    scrollbar-shadow-color:#2b3c52; scrollbar-highlight-color:#4a678a;
+  }
+  .evt {
+    display:block; margin-top:3px; padding:2px 5px; border-radius:3px;
+    background:#26598f; color:#f2f7fc; font-size:14px; line-height:17px;
+    white-space:normal; word-break:break-all; overflow:hidden;
+    max-height:38px; cursor:pointer;
+  }
+  /* 条目铺满日期框时，整体压缩为单行 */
+  td.compact .evt {
+    white-space:nowrap; text-overflow:ellipsis; max-height:21px;
+  }
+  .evt:hover { background:#2f6db0; }
+  .evt .et-time { color:#bcd6f2; font-weight:bold; margin-right:4px; }
+  td.dragover { background:#1d3350 !important; }
+
+  /* ---------- 四边四角缩放区 ---------- */
+  .rz { position:absolute; z-index:46; background:transparent; }
+  .rz-t { left:8px; right:8px; top:0; height:6px; cursor:n-resize; }
+  .rz-b { left:8px; right:8px; bottom:0; height:6px; cursor:s-resize; }
+  .rz-l { left:0; top:8px; bottom:8px; width:6px; cursor:w-resize; }
+  .rz-r { right:0; top:8px; bottom:8px; width:6px; cursor:e-resize; }
+  .rz-tl { left:0; top:0; width:12px; height:12px; cursor:nwse-resize; }
+  .rz-br { right:0; bottom:0; width:12px; height:12px; cursor:nwse-resize; }
+  .rz-tr { right:0; top:0; width:12px; height:12px; cursor:nesw-resize; }
+  .rz-bl { left:0; bottom:0; width:12px; height:12px; cursor:nesw-resize; }
+
+  /* ---------- 顶部拖入删除提示 ---------- */
+  #trashTip {
+    display:none; position:absolute; left:50%; top:7px; margin-left:-120px; width:240px; height:36px;
+    line-height:36px; text-align:center; z-index:47; pointer-events:none;
+    background:#8f2d3a; border:1px solid #d4576a; border-radius:5px; color:#fff; font-size:14px;
+  }
+  #titleBar.trash-on { background:#3a1d24; }
+  #titleBar.trash-on #trashTip { display:block; }
+
+  /* ---------- 弹层通用 ---------- */
+  #mask {
+    display:none; position:absolute; left:0; top:0; width:100%; height:100%;
+    background:rgba(0,0,0,.55); z-index:50;
+  }
+  #dlg {
+    position:absolute; left:50%; top:50%; width:340px; margin-left:-170px; margin-top:-150px;
+    background:#1d2a3d; border:1px solid #3a5373; border-radius:8px; padding:16px 18px; z-index:51;
+  }
+  #dlg h3 { font-size:15px; color:#f0f5fb; margin-bottom:12px; font-weight:normal; }
+  #dlg label { display:block; color:#9fb3cc; margin:10px 0 4px; }
+  #dlg input[type=text], #dlg select {
+    width:100%; height:30px; padding:0 8px; background:#141d2b; color:#e6edf5;
+    border:1px solid #35506f; border-radius:4px; outline:none; font-size:13px;
+  }
+  #dlg input:focus, #dlg select:focus { border-color:#2f7de1; }
+  #dlg select option { background:#1d2a3d; }
+  .dlg-row { overflow:hidden; }
+  .dlg-row .col { float:left; }
+  .dlg-row .col.c1 { width:48%; }
+  .dlg-row .col.c2 { width:48%; margin-left:4%; }
+  .dlg-btns { margin-top:16px; text-align:right; }
+  .btn {
+    min-width:64px; height:30px; padding:0 14px; margin-left:8px; border-radius:4px;
+    border:1px solid #35506f; background:#24364e; color:#dbe6f2; cursor:pointer;
+  }
+  .btn.primary { background:#2f7de1; border-color:#2f7de1; color:#fff; }
+  .btn.primary:hover { background:#3f8bf0; }
+  .btn:hover { background:#2d4563; }
+  #repeatCount:disabled { background:#182334; color:#5d7089; }
+  .hint { color:#7f95b0; font-size:11px; margin-top:5px; line-height:16px; }
+
+  /* ---------- 右键菜单 / 设置菜单 ---------- */
+  .menu {
+    display:none; position:absolute; min-width:132px; z-index:60;
+    background:#202e42; border:1px solid #3a5373; border-radius:5px; padding:4px 0;
+    box-shadow:0 6px 18px rgba(0,0,0,.45);
+  }
+  .menu .mi { padding:8px 18px; color:#d5e1ef; cursor:pointer; white-space:nowrap; }
+  .menu .mi:hover { background:#2f6db0; color:#fff; }
+  .menu .sep { height:1px; background:#33455e; margin:4px 0; }
+  .menu .mi.disabled { color:#67788f; cursor:default; }
+  .menu .mi.disabled:hover { background:transparent; color:#67788f; }
+  #settingsMenu { min-width:158px; }
+</style>
+</head>
+<body bgcolor="#141d2b">
+  <div id="titleBar">
+    <div class="tb-left">
+      <button class="tbtn icon-btn" id="btnPrev" title="上一月">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg>
+      </button>
+      <span id="ymTitle"></span>
+      <button class="tbtn icon-btn" id="btnNext" title="下一月">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 5 16 12 9 19"/></svg>
+      </button>
+      <button class="tbtn" id="btnToday">今天</button>
+      <button class="tbtn icon-btn" id="btnAdd" title="新建今天的待办">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+    <div class="tb-right">
+      <button class="tbtn icon-btn" id="btnGear" title="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+    <div id="trashTip">松开鼠标，删除此待办</div>
+  </div>
+
+  <div id="calWrap">
+    <table class="cal">
+      <thead><tr id="weekHead"></tr></thead>
+      <tbody id="calBody"></tbody>
+    </table>
+  </div>
+
+  <div class="rz rz-t" data-dir="t"></div>
+  <div class="rz rz-b" data-dir="b"></div>
+  <div class="rz rz-l" data-dir="l"></div>
+  <div class="rz rz-r" data-dir="r"></div>
+  <div class="rz rz-tl" data-dir="tl"></div>
+  <div class="rz rz-tr" data-dir="tr"></div>
+  <div class="rz rz-bl" data-dir="bl"></div>
+  <div class="rz rz-br" data-dir="br"></div>
+
+  <div id="mask">
+    <div id="dlg">
+      <h3 id="dlgTitle">新建待办</h3>
+      <label>待办内容</label>
+      <input type="text" id="evText" maxlength="200" placeholder="输入待办事项，回车保存">
+      <div class="dlg-row">
+        <div class="col c1">
+          <label>时间（可留空）</label>
+          <input type="text" id="evTime" maxlength="5" placeholder="HH:MM">
+        </div>
+        <div class="col c2" id="repeatBox">
+          <label>重复方式</label>
+          <select id="evRepeat">
+            <option value="none">仅当天</option>
+            <option value="week">按周重复</option>
+            <option value="month">按月重复</option>
+            <option value="year">按年重复</option>
+          </select>
+        </div>
+      </div>
+      <div id="countBox">
+        <label id="countLabel">重复次数</label>
+        <input type="text" id="repeatCount" value="1" disabled>
+      </div>
+      <div class="hint">日期格三击新建；在已有事件上三击可修改；直接拖拽改期，按住 <b>Ctrl</b> 拖拽为复制；拖到顶部标题栏可删除；右键可复制或删除。</div>
+      <div class="dlg-btns">
+        <button class="btn" id="btnCancel">取消</button>
+        <button class="btn primary" id="btnSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="menu" id="ctxMenu">
+    <div class="mi" id="miCopy">复制</div>
+    <div class="mi" id="miDelete">删除</div>
+  </div>
+
+  <div class="menu" id="settingsMenu">
+    <div class="mi" id="miAuto">开机自动启动</div>
+    <div class="mi" id="miDiag">开机自启诊断</div>
+    <div class="sep"></div>
+    <div class="mi" id="miNotesSet">设置 notes 数据文件夹…</div>
+    <div class="mi" id="miNotesDefault">恢复默认 notes 路径（D:\notes）</div>
+    <div class="mi" id="miOpenNotes">打开 notes 数据文件夹</div>
+    <div class="sep"></div>
+    <div class="mi" id="miAbout">关于</div>
+    <div class="mi" id="miExit">退出日历</div>
+  </div>
+
+<script language="javascript">
+/* ===PART1 基础工具与路径=== */
+var FSO = new ActiveXObject("Scripting.FileSystemObject");
+var WSH = new ActiveXObject("WScript.Shell");
+
+function $(id){ return document.getElementById(id); }
+
+// 软件自身完整路径。
+// 注意：mshta(IE 内核) 下没有 location.path，必须用标准属性 location.pathname；
+// 其值可能是 "/C:/dir/calendar.hta" 或 "file:///C:/dir/calendar.hta"，
+// 含中文/空格时为 URI 编码（%xx）。这里多候选归一化，并用 FileExists 校验。
+function normalizeHtaPath(raw){
+  var p = raw;
+  try{ p = decodeURIComponent(p); }catch(e){ p = raw; }
+  p = p.replace(/^file:\/\/\//i, "").replace(/^file:\/\//i, "");
+  if(/^\/[a-zA-Z]:[\\/]/.test(p)){ p = p.substring(1); }
+  p = p.replace(/\//g, "\\");
+  return p;
+}
+function getHtaPath(){
+  var raws = [location.pathname, location.path, location.href];
+  var fallback = "";
+  for(var i=0;i<raws.length;i++){
+    if(!raws[i]){ continue; }
+    var p = normalizeHtaPath(raws[i]);
+    if(!fallback){ fallback = p; }
+    if(/\.hta$/i.test(p) && FSO.FileExists(p)){ return p; }
+  }
+  return fallback;
+}
+var APP_PATH = getHtaPath();
+var APP_DIR  = FSO.GetParentFolderName(APP_PATH);
+// notes 数据目录与程序目录解耦：默认 D:\notes，删除/换解压软件文件夹不会误删待办数据；
+// 机器上没有 D 盘时才回退到“程序目录\notes”。启动加载 config.ini 后可能被用户配置覆盖。
+var NOTES_DIR = defaultNotesDir();
+var CONFIG_PATH = APP_DIR + "\\config.ini";
+var PS1_PATH = APP_DIR + "\\tool_pin.ps1";
+var SINGLE_PS_PATH = APP_DIR + "\\tool_single.ps1";
+var LNK_PATH = WSH.SpecialFolders("Startup") + "\\calendar.lnk";
+// 旧版本遗留的启动项（中文名快捷方式、start.vbs），切换自启时顺手清理，避免开机报错
+var LEGACY_LNK = WSH.SpecialFolders("Startup") + "\\桌面日历.lnk";
+// 唯一开机自启通道：当前用户注册表 Run 键（无需管理员权限，直连 mshta，登录只拉起一个进程）
+var RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\DesktopCalendar";
+
+// 逐级创建文件夹
+function ensureFolder(path){
+  path = path.replace(/\\+$/, "");
+  if(FSO.FolderExists(path)){ return; }
+  var parts = path.split("\\");
+  var cur = parts[0];
+  for(var i = 1; i < parts.length; i++){
+    cur += "\\" + parts[i];
+    if(!FSO.FolderExists(cur)){ FSO.CreateFolder(cur); }
+  }
+}
+function ensureParentFolder(filePath){
+  ensureFolder(FSO.GetParentFolderName(filePath));
+}
+
+// UTF-8 文本读写（ADODB.Stream，记事本可直接打开）
+function readUtf8(path){
+  var st = new ActiveXObject("ADODB.Stream");
+  st.Type = 2;
+  st.Charset = "utf-8";
+  st.Open();
+  st.LoadFromFile(path);
+  var t = st.ReadText(-1);
+  st.Close();
+  if(t && t.charCodeAt(0) === 0xFEFF){ t = t.substring(1); }
+  return t;
+}
+function writeUtf8(path, text){
+  ensureParentFolder(path);
+  var st = new ActiveXObject("ADODB.Stream");
+  st.Type = 2;
+  st.Charset = "utf-8";
+  st.Open();
+  st.WriteText(text);
+  st.SaveToFile(path, 2);
+  st.Close();
+}
+
+// 日期工具（月份 m 均为 0 基）
+function pad(n){ return (n < 10 ? "0" : "") + n; }
+function keyOf(y, m, d){ return y + "-" + pad(m + 1) + "-" + pad(d); }
+function parseKey(key){
+  var a = key.split("-");
+  return { y:parseInt(a[0], 10), m:parseInt(a[1], 10) - 1, d:parseInt(a[2], 10) };
+}
+function daysInMonth(y, m){ return new Date(y, m + 1, 0).getDate(); }
+var WEEK_CN = ["日","一","二","三","四","五","六"];
+function weekCn(y, m, d){ return "周" + WEEK_CN[new Date(y, m, d).getDay()]; }
+function todayKey(){
+  var n = new Date();
+  return keyOf(n.getFullYear(), n.getMonth(), n.getDate());
+}
+// 4 位随机十六进制，用于事件文件名，避免重名
+function rnd4(){
+  var s = "";
+  while(s.length < 4){ s += Math.floor(Math.random() * 65536).toString(16); }
+  return s.substring(0, 4);
+}
+
+// 公历节日（农历节日暂不内置）
+var FESTIVALS = {
+  "1-1":"元旦", "2-14":"情人节", "3-8":"妇女节", "3-12":"植树节",
+  "4-1":"愚人节", "5-1":"劳动节", "5-4":"青年节", "6-1":"儿童节",
+  "7-1":"建党节", "8-1":"建军节", "9-10":"教师节", "10-1":"国庆节",
+  "12-1":"艾滋病日", "12-20":"澳门回归", "12-24":"平安夜", "12-25":"圣诞节"
+};
+function festivalOf(m, d){
+  return FESTIVALS[(m + 1) + "-" + d] || "";
+}
+/* ===PART2 配置与桌面固定、开机自启=== */
+var config = { left:0, top:0, width:960, height:680, mode:"pin", notesDir:"" };
+
+// 默认 notes 根目录：优先 D:\notes（独立于程序目录，防误删），无 D 盘回退程序目录
+function defaultNotesDir(){
+  try{ if(FSO.DriveExists("D:")){ return "D:\\notes"; } }catch(eD){}
+  return APP_DIR + "\\notes";
+}
+// 去掉首尾空白与路径尾部反斜杠；盘根（如 "D:\"）会变成 "D:"，随后被合法性校验拦截
+function normalizeDir(p){
+  p = String(p === null || typeof p === "undefined" ? "" : p).replace(/^\s+|\s+$/g, "");
+  p = p.replace(/\\+$/g, "");
+  return p;
+}
+// 读取配置后决定实际 notes 目录：配置合法则用配置，否则回退默认，盘符统一大写
+function resolveNotesDir(){
+  var cfg = normalizeDir(config.notesDir);
+  if(cfg && /^[a-zA-Z]:\\.+/.test(cfg) && FSO.DriveExists(cfg.charAt(0).toUpperCase() + ":")){
+    return cfg.charAt(0).toUpperCase() + cfg.substring(1);
+  }
+  return defaultNotesDir();
+}
+function loadConfig(){
+  if(!FSO.FileExists(CONFIG_PATH)){ return; }
+  var lines = readUtf8(CONFIG_PATH).split(/\r?\n/);
+  for(var i = 0; i < lines.length; i++){
+    var idx = lines[i].indexOf("=");
+    if(idx < 1){ continue; }
+    var k = lines[i].substring(0, idx).replace(/^\s+|\s+$/g, "");
+    var v = lines[i].substring(idx + 1).replace(/^\s+|\s+$/g, "");
+    if(k === "mode"){ config.mode = v; }
+    else if(k === "notesdir"){ config.notesDir = v; }
+    else if(k in config){ config[k] = parseInt(v, 10) || config[k]; }
+  }
+}
+function saveConfig(){
+  var t = "left=" + window.screenX + "\r\n" +
+          "top=" + window.screenY + "\r\n" +
+          "width=" + document.documentElement.offsetWidth + "\r\n" +
+          "height=" + document.documentElement.offsetHeight + "\r\n" +
+          "mode=" + config.mode + "\r\n" +
+          "notesdir=" + NOTES_DIR + "\r\n";
+  writeUtf8(CONFIG_PATH, t);
+}
+// 屏外梳妆阶段只校准尺寸，窗口始终停在 -32000；最终坐标暂存，梳妆完成后由 revealWindow 移入
+var FINAL_LEFT = 0, FINAL_TOP = 0;
+function applyWindowRect(){
+  var w = config.width, h = config.height;
+  if(!w || w < 720){ w = 960; }
+  if(!h || h < 460){ h = 680; }
+  var l = config.left;
+  var t = config.top;
+  if(!l && l !== 0){ l = Math.floor((screen.availWidth - w) / 2); }
+  if(!t && t !== 0){ t = Math.floor((screen.availHeight - h) / 4); }
+  FINAL_LEFT = l; FINAL_TOP = t;
+  try{ window.moveTo(-32000, -32000); }catch(eMove){}
+  window.resizeTo(w, h);
+}
+
+// 清理旧版本（v13/v14）遗留的启动项，避免开机弹出找不到 start.vbs 的错误框
+function cleanupLegacyAutostart(){
+  try{ if(FSO.FileExists(LEGACY_LNK)){ FSO.DeleteFile(LEGACY_LNK, true); } }catch(e1){}
+  try{ if(APP_DIR && FSO.FileExists(APP_DIR + "\\start.vbs")){ FSO.DeleteFile(APP_DIR + "\\start.vbs", true); } }catch(e2){}
+  try{ if(FSO.FileExists("C:\\start.vbs")){ FSO.DeleteFile("C:\\start.vbs", true); } }catch(e3){}
+}
+// 开机自启（v18 单通道）：只写当前用户注册表 Run 键，登录时系统只拉起一个 mshta，
+// 从源头保证只有一个日历窗口，不再“先开两个再关一个”。
+// 旧版本的启动文件夹 lnk 视为冗余项，开启/启动时一律清理，避免双通道复活。
+function readRunValue(){
+  try{ return WSH.RegRead(RUN_KEY); }catch(e){ return ""; }
+}
+function isAutoStart(){ return !!readRunValue() || FSO.FileExists(LNK_PATH); }
+function buildAutostartCommand(){
+  var mshta = WSH.ExpandEnvironmentStrings("%WINDIR%") + "\\System32\\mshta.exe";
+  return "\"" + mshta + "\" \"" + APP_PATH + "\"";
+}
+// 升级收敛：注册表通道存在时，顺手删掉旧版遗留的启动文件夹 lnk，保证下次开机单进程
+function reconcileAutostart(){
+  try{
+    if(readRunValue() && FSO.FileExists(LNK_PATH)){
+      FSO.DeleteFile(LNK_PATH, true);
+      htaLog("stale startup lnk removed for single-channel autostart");
+    }
+  }catch(eRec){ htaLog("reconcile autostart error: " + eRec.message); }
+}
+function setAutoStart(on){
+  cleanupLegacyAutostart();
+  var cmd = buildAutostartCommand();
+  if(on){
+    // 唯一通道：HKCU Run 键直连 mshta，无中间脚本、无控制台窗口
+    WSH.RegWrite(RUN_KEY, cmd, "REG_SZ");
+    try{ if(FSO.FileExists(LNK_PATH)){ FSO.DeleteFile(LNK_PATH, true); } }catch(errLnk){}
+    htaLog("autostart enabled (single registry channel), cmd=" + cmd);
+  }else{
+    try{ if(FSO.FileExists(LNK_PATH)){ FSO.DeleteFile(LNK_PATH, true); } }catch(err2){}
+    try{ WSH.RegDelete(RUN_KEY); }catch(err3){}
+    htaLog("autostart disabled");
+  }
+}
+
+// 桌面模式辅助 PowerShell（仅含英文，避免命令行编码问题）
+// 新方案：不改变窗口父子关系，只用 HWND_BOTTOM 把顶级窗口持续置底，窗口绝不会消失
+var MODE_FILE = APP_DIR + "\\window.mode";
+var HTA_LOG = APP_DIR + "\\hta_log.txt";
+var PIN_LOG = APP_DIR + "\\pin_log.txt";
+
+function htaLog(msg){
+  try{
+    var f = FSO.OpenTextFile(HTA_LOG, 8, true);
+    f.WriteLine(new Date().toLocaleString() + "  " + msg);
+    f.Close();
+  }catch(e){}
+}
+function buildPs1Source(){
+  var L = [];
+  L.push("param([string]$Action = 'watch')");
+  L.push("$baseDir = Split-Path -Parent $MyInvocation.MyCommand.Path");
+  L.push("$logFile = Join-Path $baseDir 'pin_log.txt'");
+  L.push("$modeFile = Join-Path $baseDir 'window.mode'");
+  L.push("function Write-Log($msg) {");
+  L.push("  $line = (Get-Date -Format 'HH:mm:ss') + '  ' + $msg");
+  L.push("  Add-Content -Path $logFile -Value $line -Encoding UTF8");
+  L.push("}");
+  L.push("$cs = @'");
+  L.push("using System;");
+  L.push("using System.Text;");
+  L.push("using System.Threading;");
+  L.push("using System.Runtime.InteropServices;");
+  L.push("public class Win32Api {");
+  L.push("  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);");
+  L.push("  static Mutex mutex;");
+  L.push("  [DllImport(\"user32.dll\")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);");
+  L.push("  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);");
+  L.push("  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);");
+  L.push("  [DllImport(\"user32.dll\")] public static extern bool IsWindow(IntPtr hWnd);");
+  L.push("  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();");
+  L.push("  [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);");
+  L.push("  [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);");
+  L.push("  [DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);");
+  L.push("  [DllImport(\"dwmapi.dll\")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);");
+  L.push("  [DllImport(\"dwmapi.dll\")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);");
+  L.push("  [DllImport(\"user32.dll\")] public static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);");
+  L.push("  [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);");
+  L.push("  [StructLayout(LayoutKind.Sequential)] public struct MARGINS { public int cxLeftWidth; public int cxRightWidth; public int cyTopHeight; public int cyBottomHeight; }");
+  L.push("  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }");
+  L.push("  const int GWL_STYLE = -16; const int GWL_EXSTYLE = -20;");
+  L.push("  const int WS_BORDER = 0x00800000; const int WS_CAPTION = 0x00C00000; const int WS_THICKFRAME = 0x00040000; const int WS_DLGFRAME = 0x00400000;");
+  L.push("  const int WS_MINIMIZEBOX = 0x00020000; const int WS_MAXIMIZEBOX = 0x00010000; const int WS_SYSMENU = 0x00080000;");
+  L.push("  const int WS_POPUP = unchecked((int)0x80000000);");
+  L.push("  const uint RDW_INVALIDATE = 0x0001; const uint RDW_ERASE = 0x0004; const uint RDW_FRAME = 0x0400; const uint RDW_UPDATENOW = 0x0100;");
+  L.push("  const uint RDW_FRAME_ONLY = RDW_FRAME | RDW_UPDATENOW;");
+  L.push("  const int WS_EX_APPWINDOW = 0x00040000; const int WS_EX_TOOLWINDOW = 0x00000080;");
+  L.push("  const int WS_EX_WINDOWEDGE = 0x00000100; const int WS_EX_CLIENTEDGE = 0x00000200; const int WS_EX_DLGMODALFRAME = 0x00000001;");
+  L.push("  const uint SWP_NOMOVE = 0x0002; const uint SWP_NOSIZE = 0x0001; const uint SWP_NOACTIVATE = 0x0010;");
+  L.push("  const uint SWP_SHOWWINDOW = 0x0040; const uint SWP_FRAMECHANGED = 0x0020;");
+  L.push("  static readonly IntPtr HWND_TOP = (IntPtr)0; static readonly IntPtr HWND_BOTTOM = (IntPtr)1;");
+  L.push("  const int DWMWA_NCRENDERING_POLICY = 2; const int DWMNCRP_DISABLED = 1;");
+  L.push("  const int DWMWA_CORNER_PREFERENCE = 33; const int DWMWCP_ROUND = 2;");
+  L.push("  public static bool AcquireWatcherLock() {");
+  L.push("    bool created;");
+  L.push("    mutex = new Mutex(true, \"DesktopCalendarWatcherSingleton\", out created);");
+  L.push("    return created;");
+  L.push("  }");
+  L.push("  public static IntPtr FindHtaWindow() {");
+  L.push("    IntPtr found = IntPtr.Zero;");
+  L.push("    EnumWindows(delegate(IntPtr h, IntPtr p) {");
+  L.push("      StringBuilder cls = new StringBuilder(256);");
+  L.push("      GetClassName(h, cls, 256);");
+  L.push("      if (cls.ToString() == \"HTML Application Host Window Class\") {");
+  L.push("        StringBuilder ttl = new StringBuilder(256);");
+  L.push("        GetWindowText(h, ttl, 256);");
+  L.push("        if (ttl.ToString().IndexOf(\"Desktop Calendar\", StringComparison.Ordinal) >= 0) { found = h; return false; }");
+  L.push("      }");
+  L.push("      return true;");
+  L.push("    }, IntPtr.Zero);");
+  L.push("    return found;");
+  L.push("  }");
+  L.push("  public static string StripFrame(IntPtr hwnd, bool force) {");
+  L.push("    int oldStyle = GetWindowLong(hwnd, GWL_STYLE);");
+  L.push("    int oldEx = GetWindowLong(hwnd, GWL_EXSTYLE);");
+  L.push("    int newStyle = oldStyle & ~(WS_BORDER | WS_CAPTION | WS_THICKFRAME | WS_DLGFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU);");
+  L.push("    newStyle = newStyle | WS_POPUP;");
+  L.push("    int newEx = oldEx & ~(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);");
+  L.push("    newEx |= WS_EX_TOOLWINDOW;");
+  L.push("    bool changed = false;");
+  L.push("    if (newStyle != oldStyle) { SetWindowLong(hwnd, GWL_STYLE, newStyle); changed = true; }");
+  L.push("    if (newEx != oldEx) { SetWindowLong(hwnd, GWL_EXSTYLE, newEx); changed = true; }");
+  L.push("    int r1 = 0, r2 = 0, r3 = 0; bool redraw = false; string nudge = \"skipped\";");
+  L.push("    if (force || changed) {");
+  L.push("      int policy = DWMNCRP_DISABLED;");
+  L.push("      r1 = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref policy, 4);");
+  L.push("      int corner = DWMWCP_ROUND;");
+  L.push("      r2 = DwmSetWindowAttribute(hwnd, DWMWA_CORNER_PREFERENCE, ref corner, 4);");
+  L.push("      MARGINS m = new MARGINS();");
+  L.push("      r3 = DwmExtendFrameIntoClientArea(hwnd, ref m);");
+  L.push("      SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);");
+  L.push("      redraw = RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RDW_FRAME_ONLY);");
+  L.push("      nudge = NudgeSize(hwnd);");
+  L.push("    }");
+  L.push("    return \"style 0x\" + oldStyle.ToString(\"X\") + \"->0x\" + newStyle.ToString(\"X\") +");
+  L.push("           \" ex 0x\" + oldEx.ToString(\"X\") + \"->0x\" + newEx.ToString(\"X\") +");
+  L.push("           \" changed=\" + changed + \" force=\" + force + \" dwmRet=\" + r1 + \"/\" + r2 + \"/\" + r3 + \" redraw=\" + redraw + \" \" + nudge;");
+  L.push("  }");
+  L.push("  // After style/frame changes the mshtml viewport may not fill the new client area,");
+  L.push("  // leaving white strips on the right/bottom. Grow the outer window by 1px then restore");
+  L.push("  // (a real WM_SIZE pair) to force non-client recalc, exactly like a manual drag-resize.");
+  L.push("  // SWP_NOACTIVATE keeps focus untouched; final position and size are unchanged.");
+  L.push("  public static string NudgeSize(IntPtr hwnd) {");
+  L.push("    RECT rc;");
+  L.push("    if (!GetWindowRect(hwnd, out rc)) { return \"nudge:getrect-fail\"; }");
+  L.push("    int wd = rc.Right - rc.Left; int ht = rc.Bottom - rc.Top;");
+  L.push("    SetWindowPos(hwnd, HWND_TOP, rc.Left, rc.Top, wd + 1, ht + 1, SWP_NOACTIVATE | SWP_SHOWWINDOW);");
+  L.push("    SetWindowPos(hwnd, HWND_TOP, rc.Left, rc.Top, wd, ht, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);");
+  L.push("    return \"nudge:\" + wd + \"x\" + ht;");
+  L.push("  }");
+  L.push("  public static void SendBottom(IntPtr hwnd, bool force) {");
+  L.push("    StripFrame(hwnd, force);");
+  L.push("    SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);");
+  L.push("  }");
+  L.push("  public static void BringNormal(IntPtr hwnd) {");
+  L.push("    StripFrame(hwnd, true);");
+  L.push("    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);");
+  L.push("  }");
+  L.push("  // Lightweight maintenance: re-assert DWM policy only, no style change, no resize,");
+  L.push("  // so the periodic tick never causes flicker or white strips on a visible window.");
+  L.push("  public static void MaintainDwm(IntPtr hwnd) {");
+  L.push("    try {");
+  L.push("      int policy = DWMNCRP_DISABLED;");
+  L.push("      DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref policy, 4);");
+  L.push("      MARGINS m = new MARGINS();");
+  L.push("      DwmExtendFrameIntoClientArea(hwnd, ref m);");
+  L.push("    } catch { }");
+  L.push("  }");
+  L.push("}");
+  L.push("'@");
+  L.push("try {");
+  L.push("  Write-Log ('--- start action=' + $Action + ' PS=' + $PSVersionTable.PSVersion)");
+  L.push("  Add-Type -TypeDefinition $cs -Language CSharp");
+  L.push("  if ($Action -eq 'watch') {");
+  L.push("    if (-not [Win32Api]::AcquireWatcherLock()) { Write-Log 'another watcher is running, exit'; exit 0 }");
+  L.push("  }");
+  L.push("  $hwnd = [IntPtr]::Zero");
+  L.push("  for ($i = 0; $i -lt 40; $i++) {");
+  L.push("    $hwnd = [Win32Api]::FindHtaWindow()");
+  L.push("    if ($hwnd -ne [IntPtr]::Zero) { break }");
+  L.push("    Start-Sleep -Milliseconds 100");
+  L.push("  }");
+  L.push("  if ($hwnd -eq [IntPtr]::Zero) { Write-Log 'timeout: hta window not found in 4s'; exit 0 }");
+  L.push("  Write-Log ('window found hwnd=' + $hwnd)");
+  L.push("  # First strip runs while the HTA is parked off-screen (-32000), so the 1px nudge is invisible.");
+  L.push("  Write-Log ([Win32Api]::StripFrame($hwnd, $true))");
+  L.push("  if ($Action -eq 'normal') {");
+  L.push("    [Win32Api]::BringNormal($hwnd)");
+  L.push("    Write-Log 'normal mode applied, script exit'");
+  L.push("    exit 0");
+  L.push("  }");
+  L.push("  [Win32Api]::SendBottom($hwnd, $true)");
+  L.push("  Write-Log 'initial bottom applied'");
+  L.push("  Write-Log 'watcher loop begin (1000ms tick, strip only when style drifts; DWM re-asserted every tick)'");
+  L.push("  while ([Win32Api]::IsWindow($hwnd)) {");
+  L.push("    $mode = ''");
+  L.push("    if (Test-Path $modeFile) { $mode = (Get-Content $modeFile -Raw).Trim() }");
+  L.push("    if ($mode -eq 'float') { Write-Log 'window.mode=float detected, watcher exit'; break }");
+  L.push("    $fg = [Win32Api]::GetForegroundWindow()");
+  L.push("    if ($fg -ne $hwnd) { [Win32Api]::SendBottom($hwnd, $false) }");
+  L.push("    else { [Win32Api]::StripFrame($hwnd, $false) }");
+  L.push("    [Win32Api]::MaintainDwm($hwnd)");
+  L.push("    Start-Sleep -Milliseconds 1000");
+  L.push("  }");
+  L.push("  Write-Log 'watcher loop end'");
+  L.push("} catch {");
+  L.push("  Write-Log ('ERROR: ' + $_.Exception.Message)");
+  L.push("}");
+  return L.join("\r\n");
+}
+// 单实例检测脚本（纯英文）：找到启动本脚本的 mshta 父进程，再枚举所有命令行含
+// calendar.hta 的 mshta，仅允许创建时间最早的那个存活（退出码 0），其余退出码 1。
+// 非对称裁决可避免两个实例同时检测到对方而“团灭”；任何异常都退出 0 放行，保证可用。
+// 用 Get-WmiObject 兼容 Win7 自带 PowerShell 2.0；轮询覆盖 WMI 冷启动与双通道时间差。
+function buildSinglePs1Source(){
+  var L = [];
+  L.push("try {");
+  L.push("  $me = (Get-WmiObject Win32_Process -Filter \"ProcessId=$PID\" -ErrorAction Stop).ParentProcessId");
+  L.push("  $code = 0");
+  L.push("  for($i=0; $i -lt 7; $i++){");
+  L.push("    $list = @(Get-WmiObject Win32_Process -Filter \"Name = 'mshta.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*calendar.hta*' })");
+  L.push("    if($list.Count -ge 1){");
+  L.push("      $first = $list | Sort-Object CreationDate | Select-Object -First 1");
+  L.push("      if($first.ProcessId -ne $me){ $code = 1 }");
+  L.push("      break");
+  L.push("    }");
+  L.push("    Start-Sleep -Milliseconds 300");
+  L.push("  }");
+  L.push("  exit $code");
+  L.push("} catch {");
+  L.push("  exit 0");
+  L.push("}");
+  return L.join("\r\n");
+}
+// 返回 true 表示当前是重复实例，应立即退出；检测自身异常时返回 false（不误杀）
+function ensureSingleInstance(){
+  try{
+    writeUtf8(SINGLE_PS_PATH, buildSinglePs1Source());
+    var ps = WSH.ExpandEnvironmentStrings("%WINDIR%") +
+             "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    var cmd = "\"" + ps + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+              SINGLE_PS_PATH + "\"";
+    var rc = WSH.Run(cmd, 0, true); // 同步等待，取退出码
+    htaLog("single instance check rc=" + rc);
+    return rc === 1;
+  }catch(e){
+    htaLog("single instance check ERROR: " + e.message);
+    return false;
+  }
+}
+// 每次启动覆盖生成，保证辅助脚本始终与主程序版本一致
+function ensurePs1(){
+  writeUtf8(PS1_PATH, buildPs1Source());
+}
+// mode: pin=桌面置底常驻；float=普通窗口（一次性脚本，仅去边框）
+function applyDesktopMode(mode, delayed){
+  try{
+    config.mode = mode;
+    writeUtf8(MODE_FILE, mode);
+    ensurePs1();
+    var ps = WSH.ExpandEnvironmentStrings("%WINDIR%") +
+             "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    var action = mode === "pin" ? "watch" : "normal";
+    var cmd = "\"" + ps + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+              PS1_PATH + "\" -Action " + action;
+    var run = function(){ WSH.Run(cmd, 0, false); htaLog("launched ps1 action=" + action); };
+    if(delayed){ setTimeout(run, 1000); } else { run(); }
+    saveConfig();
+  }catch(e){
+    htaLog("applyDesktopMode ERROR: " + e.message);
+    alert("桌面模式切换失败：" + e.message + "\n待办功能仍可正常使用。");
+  }
+}
+
+/* ===PART2B 屏外梳妆与一次性移屏（v18 消除开机白边）=== */
+var revealState = { done:false, timer:null };
+// 窗口停在屏外时做一轮 ±1px 校准，强制 mshtml 视口撑满客户区；全过程用户不可见
+function settleOffscreen(){
+  try{
+    window.moveTo(-32000, -32000);
+    var w = document.documentElement.offsetWidth, h = document.documentElement.offsetHeight;
+    window.resizeTo(w + 1, h + 1);
+    window.resizeTo(w, h);
+    fixRowHeight();
+    adjustCells();
+  }catch(e){}
+}
+// 梳妆完成后唯一一次移入屏幕，之后不再做任何像素抖动
+function revealWindow(){
+  if(revealState.done){ return; }
+  revealState.done = true;
+  if(revealState.timer){ clearInterval(revealState.timer); revealState.timer = null; }
+  try{
+    window.moveTo(FINAL_LEFT, FINAL_TOP);
+    fixRowHeight();
+    adjustCells();
+    htaLog("window revealed at " + FINAL_LEFT + "," + FINAL_TOP);
+  }catch(e){ htaLog("reveal error: " + e.message); }
+}
+// 轮询 pin_log.txt：置底脚本首轮 StripFrame 成功后会写入含 “nudge:” 的行，
+// 读到即说明去框与校准已在屏外完成，可以移屏；2.7 秒兜底，防止 PS 被拦截时窗口永不出现
+function beginRevealWatch(){
+  var baseline = 0;
+  try{ if(FSO.FileExists(PIN_LOG)){ baseline = FSO.GetFile(PIN_LOG).Size; } }catch(e0){ baseline = 0; }
+  var ticks = 0;
+  revealState.timer = setInterval(function(){
+    ticks++;
+    var ready = false;
+    try{
+      if(FSO.FileExists(PIN_LOG)){
+        var f = FSO.OpenTextFile(PIN_LOG, 1, false);
+        var all = f.ReadAll();
+        f.Close();
+        if(all.substring(baseline).indexOf("nudge:") >= 0){ ready = true; }
+      }
+    }catch(eRead){ ready = false; }
+    if(ready || ticks >= 18){
+      htaLog("reveal watch end, tick=" + ticks + " psReady=" + ready);
+      revealWindow();
+    }
+  }, 150);
+}
+/* ===PART3 事件读写与批量创建=== */
+// 存储结构：notes\年\月\日\HHMM_随机.txt（无时间事件前缀为 0000）
+var state = {
+  viewY: new Date().getFullYear(),
+  viewM: new Date().getMonth(),
+  store: {},   // key -> 事件数组
+  reg: {},     // 控件 id -> 事件记录
+  seq: 1,
+  ctxId: null,
+  modalKey: null,
+  editingRec: null
+};
+
+function dirOf(y, m, d){
+  return NOTES_DIR + "\\" + y + "\\" + pad(m + 1) + "\\" + pad(d);
+}
+function timePrefix(time){
+  return time ? time.replace(":", "") : "0000";
+}
+// 懒加载某一天的事件
+function getEvents(key){
+  if(key in state.store){ return state.store[key]; }
+  var info = parseKey(key);
+  var dir = dirOf(info.y, info.m, info.d);
+  var list = [];
+  if(FSO.FolderExists(dir)){
+    var folder = FSO.GetFolder(dir);
+    var files = new Enumerator(folder.Files);
+    for(; !files.atEnd(); files.moveNext()){
+      var f = files.item();
+      if(f.Name.toLowerCase().indexOf(".txt") !== f.Name.length - 4){ continue; }
+      var base = f.Name.substring(0, f.Name.length - 4);
+      var parts = base.split("_");
+      var p = parts[0];
+      var tm = "";
+      if(/^\d{4}$/.test(p) && p !== "0000"){ tm = p.substring(0, 2) + ":" + p.substring(2, 4); }
+      var text = "";
+      try{ text = readUtf8(f.Path).replace(/\r?\n+$/, ""); }catch(e){ text = ""; }
+      var rec = { id:"ev" + state.seq++, file:f.Path, key:key, time:tm, text:text };
+      state.reg[rec.id] = rec;
+      list.push(rec);
+    }
+    list.sort(function(a, b){
+      var an = FSO.GetFileName(a.file), bn = FSO.GetFileName(b.file);
+      return an < bn ? -1 : (an > bn ? 1 : 0);
+    });
+  }
+  state.store[key] = list;
+  return list;
+}
+function invalidate(key){
+  if(key){ delete state.store[key]; }
+}
+// 新建单个事件文件
+function createOne(y, m, d, time, text){
+  var dir = dirOf(y, m, d);
+  ensureFolder(dir);
+  var prefix = timePrefix(time);
+  var name;
+  do{
+    name = prefix + "_" + rnd4() + ".txt";
+  }while(FSO.FileExists(dir + "\\" + name));
+  var fullPath = dir + "\\" + name;
+  writeUtf8(fullPath, text);
+  invalidate(keyOf(y, m, d));
+  htaLog("event saved: " + fullPath);
+}
+// 校验时间输入，非法返回 null
+function parseTime(str){
+  str = str.replace(/^\s+|\s+$/g, "");
+  if(!str){ return ""; }
+  var mt = str.match(/^(\d{1,2})[:：](\d{1,2})$/);
+  if(!mt){ return null; }
+  var hh = parseInt(mt[1], 10), mm = parseInt(mt[2], 10);
+  if(hh > 23 || mm > 59){ return null; }
+  return pad(hh) + ":" + pad(mm);
+}
+// 月份加法，自动落到短月最后一天
+function addMonths(dt, n){
+  var day = dt.getDate();
+  var nd = new Date(dt.getFullYear(), dt.getMonth() + n, 1);
+  nd.setDate(Math.min(day, daysInMonth(nd.getFullYear(), nd.getMonth())));
+  return nd;
+}
+// 年份加法，2 月 29 日在平年落到 28 日
+function addYears(dt, n){
+  var day = dt.getDate(), m = dt.getMonth();
+  var ny = dt.getFullYear() + n;
+  if(m === 1 && day === 29 && daysInMonth(ny, 1) < 29){ day = 28; }
+  return new Date(ny, m, day);
+}
+// 按重复方式批量创建
+function createBatch(baseKey, time, text, repeat, count){
+  var info = parseKey(baseKey);
+  var base = new Date(info.y, info.m, info.d);
+  for(var i = 0; i < count; i++){
+    var dt;
+    if(repeat === "week"){ dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i * 7); }
+    else if(repeat === "month"){ dt = addMonths(base, i); }
+    else if(repeat === "year"){ dt = addYears(base, i); }
+    else { dt = base; }
+    createOne(dt.getFullYear(), dt.getMonth(), dt.getDate(), time, text);
+    if(repeat === "none"){ break; }
+  }
+}
+// 复制：同一天生成一份内容相同的新文件
+function copyEvent(rec){
+  var dir = FSO.GetParentFolderName(rec.file);
+  var oldName = FSO.GetFileName(rec.file);
+  var prefix = oldName.split("_")[0];
+  var name;
+  do{ name = prefix + "_" + rnd4() + ".txt"; }while(FSO.FileExists(dir + "\\" + name));
+  FSO.CopyFile(rec.file, dir + "\\" + name, true);
+  invalidate(rec.key);
+}
+// 删除事件文件
+function deleteEvent(rec){
+  if(FSO.FileExists(rec.file)){ FSO.DeleteFile(rec.file, true); }
+  delete state.reg[rec.id];
+  invalidate(rec.key);
+}
+// Ctrl 拖拽：把事件复制到目标日期文件夹，原文件保留
+function copyEventTo(rec, targetKey){
+  var info = parseKey(targetKey);
+  var targetDir = dirOf(info.y, info.m, info.d);
+  ensureFolder(targetDir);
+  var prefix = FSO.GetFileName(rec.file).split("_")[0];
+  var name;
+  do{ name = prefix + "_" + rnd4() + ".txt"; }while(FSO.FileExists(targetDir + "\\" + name));
+  FSO.CopyFile(rec.file, targetDir + "\\" + name, true);
+  invalidate(targetKey);
+  if(rec.key === targetKey){ invalidate(rec.key); }
+  htaLog("event copied to: " + targetDir + "\\" + name);
+}
+// 三击编辑：保存对事件内容/时间的修改，时间变化时同步重命名文件
+function updateEvent(rec, time, text){
+  var dir = FSO.GetParentFolderName(rec.file);
+  var oldPrefix = FSO.GetFileName(rec.file).split("_")[0];
+  var newPrefix = timePrefix(time);
+  if(oldPrefix === newPrefix){
+    writeUtf8(rec.file, text);
+  }else{
+    var name;
+    do{ name = newPrefix + "_" + rnd4() + ".txt"; }while(FSO.FileExists(dir + "\\" + name));
+    var newPath = dir + "\\" + name;
+    writeUtf8(newPath, text);
+    FSO.DeleteFile(rec.file, true);
+    rec.file = newPath;
+  }
+  invalidate(rec.key);
+  htaLog("event updated: " + rec.file);
+}
+// 拖拽：把事件文件移动到目标日期文件夹
+function moveEvent(rec, targetKey){
+  if(rec.key === targetKey){ return; }
+  var info = parseKey(targetKey);
+  var targetDir = dirOf(info.y, info.m, info.d);
+  ensureFolder(targetDir);
+  var fileName = FSO.GetFileName(rec.file);
+  var target = targetDir + "\\" + fileName;
+  if(FSO.FileExists(target)){
+    var prefix = fileName.split("_")[0];
+    var name;
+    do{ name = prefix + "_" + rnd4() + ".txt"; }while(FSO.FileExists(targetDir + "\\" + name));
+    target = targetDir + "\\" + name;
+  }
+  FSO.MoveFile(rec.file, target);
+  invalidate(rec.key);
+  invalidate(targetKey);
+}
+// ---------- notes 数据目录配置 ----------
+// 递归统计目录下 txt 文件数（枚举先落数组，避免边移动边枚举漏项）
+function countTxtFiles(folder){
+  var n = 0;
+  var fs = new Enumerator(folder.Files);
+  for(; !fs.atEnd(); fs.moveNext()){
+    if(/\.txt$/i.test(fs.item().Name)){ n++; }
+  }
+  var subs = new Enumerator(folder.SubFolders);
+  for(; !subs.atEnd(); subs.moveNext()){ n += countTxtFiles(subs.item()); }
+  return n;
+}
+function hasEventFiles(dir){
+  try{ return FSO.FolderExists(dir) && countTxtFiles(FSO.GetFolder(dir)) > 0; }
+  catch(e){ return false; }
+}
+// 把旧目录整个树里的 txt 移动到新目录，保持 年\月\日 相对结构，重名自动加随机后缀
+function moveTxtTree(srcDir, dstDir){
+  var root = FSO.GetFolder(srcDir);
+  var paths = [];
+  var fs = new Enumerator(root.Files);
+  for(; !fs.atEnd(); fs.moveNext()){
+    var f = fs.item();
+    if(/\.txt$/i.test(f.Name)){ paths.push(f.Path); }
+  }
+  var moved = 0;
+  for(var i = 0; i < paths.length; i++){
+    var sp = paths[i];
+    var name = FSO.GetFileName(sp);
+    ensureFolder(dstDir);
+    var target = dstDir + "\\" + name;
+    if(FSO.FileExists(target)){
+      var base = name.replace(/\.txt$/i, "");
+      var nm;
+      do{ nm = base + "_" + rnd4() + ".txt"; }while(FSO.FileExists(dstDir + "\\" + nm));
+      target = dstDir + "\\" + nm;
+    }
+    FSO.MoveFile(sp, target);
+    moved++;
+  }
+  var subNames = [];
+  var subs = new Enumerator(root.SubFolders);
+  for(; !subs.atEnd(); subs.moveNext()){ subNames.push(subs.item().Name); }
+  for(var j = 0; j < subNames.length; j++){
+    moved += moveTxtTree(srcDir + "\\" + subNames[j], dstDir + "\\" + subNames[j]);
+  }
+  return moved;
+}
+// 校验并切换 notes 目录；返回 true/false 方便测试与菜单复用
+function applyNotesDir(raw){
+  var p = normalizeDir(raw);
+  if(!/^[a-zA-Z]:\\.+/.test(p)){
+    alert("路径无效，请输入完整本地路径，例如 D:\\notes（不能只填盘符）。");
+    return false;
+  }
+  if(!FSO.DriveExists(p.charAt(0).toUpperCase() + ":")){
+    alert("盘符不存在：" + p.charAt(0).toUpperCase() + ":，请重新选择。");
+    return false;
+  }
+  p = p.charAt(0).toUpperCase() + p.substring(1);
+  if(p.toLowerCase() === NOTES_DIR.toLowerCase()){
+    alert("当前 notes 已经使用该文件夹，无需修改：\r\n" + p);
+    return false;
+  }
+  try{ ensureFolder(p); }
+  catch(err){ alert("无法创建或访问该文件夹：\r\n" + err.message); return false; }
+  var oldDir = NOTES_DIR, moved = 0;
+  try{
+    if(hasEventFiles(oldDir) &&
+       window.confirm("原 notes 目录中存在待办文件：\r\n" + oldDir +
+         "\r\n\r\n是否把这些待办移动到新目录？\r\n点“确定”移动（推荐，移动后新目录即可看到全部待办）；\r\n点“取消”则保留原文件、不迁移。")){
+      moved = moveTxtTree(oldDir, p);
+    }
+  }catch(errMig){ htaLog("migrate notes error: " + errMig.message); }
+  config.notesDir = p;
+  NOTES_DIR = p;
+  saveConfig();
+  ensureFolder(NOTES_DIR);
+  // 清空懒加载缓存与控件注册表，强制按新目录重新读取
+  state.store = {};
+  state.reg = {};
+  state.seq = 1;
+  try{ render(); }catch(errR){ htaLog("re-render after notes switch error: " + errR.message); }
+  alert("notes 数据文件夹已切换为：\r\n" + NOTES_DIR +
+        (moved ? ("\r\n\r\n已迁移待办文件 " + moved + " 个。") : ""));
+  return true;
+}
+// 弹出系统文件夹选择对话框；老系统/异常时回退到手动输入
+function chooseNotesDir(){
+  var picked = "";
+  try{
+    var shell = new ActiveXObject("Shell.Application");
+    // 17 = BIF_RETURNONLYFSDIRS(1) | BIF_EDITBOX(16)；根 17 = 我的电脑
+    var dlg = shell.BrowseForFolder(0, "请选择 notes 数据文件夹（也可用“新建文件夹”按钮创建）", 17, 17);
+    if(dlg && dlg.Self){ picked = String(dlg.Self.Path || ""); }
+  }catch(eBrowse){ picked = ""; }
+  if(!picked){
+    try{ picked = window.prompt("文件夹浏览不可用，请手动输入 notes 数据文件夹的完整路径：\r\n例如 D:\\notes", NOTES_DIR); }
+    catch(ePrompt){ picked = null; }
+    if(picked === null || typeof picked === "undefined"){ return; }
+  }
+  if(picked){ applyNotesDir(picked); }
+}
+function resetNotesDir(){
+  var d = defaultNotesDir();
+  if(d.toLowerCase() === NOTES_DIR.toLowerCase()){
+    alert("当前已经是默认 notes 路径：\r\n" + d);
+    return;
+  }
+  applyNotesDir(d);
+}
+/* ===PART4 月历渲染=== */
+function esc(s){
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                  .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function renderHead(){
+  var names = ["日","一","二","三","四","五","六"];
+  var html = "";
+  for(var i = 0; i < 7; i++){
+    html += '<th class="' + ((i === 0 || i === 6) ? "weekend" : "") + '">' + names[i] + "</th>";
+  }
+  $("weekHead").innerHTML = html;
+}
+function render(){
+  var y = state.viewY, m = state.viewM;
+  $("ymTitle").innerText = y + "年" + (m + 1) + "月";
+  var firstCol = new Date(y, m, 1).getDay();   // 周日为第一列，getDay() 0=周日即列索引
+  var start = new Date(y, m, 1 - firstCol);
+  var tKey = todayKey();
+  var html = "";
+  for(var row = 0; row < 6; row++){
+    html += "<tr>";
+    for(var col = 0; col < 7; col++){
+      var idx = row * 7 + col;
+      var dt = new Date(start.getFullYear(), start.getMonth(), start.getDate() + idx);
+      var yy = dt.getFullYear(), mm = dt.getMonth(), dd = dt.getDate();
+      var key = keyOf(yy, mm, dd);
+      var inMonth = (mm === m);
+      var isWeekend = (col === 0 || col === 6);   // 周日在首列、周六在末列
+      var cls = "cell" + (inMonth ? "" : " other") + (isWeekend ? " we" : "");
+      html += '<td class="' + cls + '" data-key="' + key + '"' +
+              ' onclick="cellClick(event,\'' + key + '\')"' +
+              ' ondragover="cellDragOver(event)" ondragleave="cellDragLeave(event)"' +
+              ' ondrop="cellDrop(event,\'' + key + '\')">';
+      var numCls = "dnum" + (isWeekend ? " we" : "") + (inMonth ? "" : " ot") + (key === tKey ? " today" : "");
+      html += '<span class="' + numCls + '">' + dd + "</span>";
+      var fest = festivalOf(mm, dd);
+      if(fest){ html += '<span class="dfest">' + esc(fest) + "</span>"; }
+      var evs = getEvents(key);
+      html += '<div class="evt-box">';
+      for(var k = 0; k < evs.length; k++){
+        var r = evs[k];
+        html += '<span class="evt" draggable="true" id="' + r.id + '"' +
+                ' title="' + esc((r.time ? r.time + " " : "") + r.text) + '"' +
+                ' onclick="eventClick(event,\'' + r.id + '\')"' +
+                ' oncontextmenu="evtContext(event,\'' + r.id + '\')"' +
+                ' ondragstart="evtDragStart(event,\'' + r.id + '\')"' +
+                ' ondragend="evtDragEnd()">' +
+                (r.time ? '<span class="et-time">' + esc(r.time) + "</span>" : "") +
+                esc(r.text) + "</span>";
+      }
+      html += "</div>";
+      html += "</td>";
+    }
+    html += "</tr>";
+  }
+  $("calBody").innerHTML = html;
+  // 布局测量出错也不能影响数据显示与事件绑定
+  try{ fixRowHeight(); adjustCells(); }catch(err){ htaLog("layout error: " + err.message); }
+}
+// 强制六行等高，并给每个静态事件框设置像素高度（不靠绝对定位，规避 IE 表格单元格定位缺陷）
+function fixRowHeight(){
+  var wrap = $("calWrap");
+  var headH = $("weekHead").offsetHeight;
+  var avail = wrap.clientHeight - headH;
+  var rh = Math.floor(avail / 6);
+  if(rh < 40){ rh = 40; }
+  var rows = $("calBody").rows;
+  for(var i = 0; i < rows.length; i++){ rows[i].style.height = rh + "px"; }
+  // 行高减去日期/节日头部(24+16)、td 上下 padding(6) 与余量(2)
+  var boxH = rh - 48;
+  if(boxH < 16){ boxH = 16; }
+  var boxes = $("calBody").getElementsByTagName("div");
+  for(var j = 0; j < boxes.length; j++){
+    if(boxes[j].className === "evt-box"){ boxes[j].style.height = boxH + "px"; }
+  }
+}
+// 自适应：默认每条最多 2 行；事件铺满日期框时，整格压缩为单行，仍超出则框内滚动
+function adjustCells(){
+  var boxes = $("calBody").getElementsByTagName("div");
+  for(var i = 0; i < boxes.length; i++){
+    var box = boxes[i];
+    if(box.className !== "evt-box"){ continue; }
+    var td = box.parentNode;
+    td.className = td.className.replace(/\s?compact/g, "").replace(/\s+$/g, "");
+    if(box.scrollHeight > box.clientHeight + 1){
+      td.className += " compact";
+    }
+  }
+}
+function gotoMonth(y, m){
+  state.viewY = y;
+  state.viewM = m;
+  render();
+}
+function gotoToday(){
+  var n = new Date();
+  gotoMonth(n.getFullYear(), n.getMonth());
+}
+/* ===PART5 交互：三击/弹窗/右键/拖拽=== */
+// ---------- 三击判定 ----------
+var clickInfo = { key:"", n:0, t:0, timer:null };
+function cellClick(e, key){
+  var now = new Date().getTime();
+  if(clickInfo.key === key && now - clickInfo.t < 400){ clickInfo.n++; }
+  else { clickInfo.n = 1; clickInfo.key = key; }
+  clickInfo.t = now;
+  if(clickInfo.timer){ clearTimeout(clickInfo.timer); }
+  clickInfo.timer = setTimeout(function(){ clickInfo.n = 0; }, 400);
+  if(clickInfo.n >= 3){
+    clickInfo.n = 0;
+    openModal(key);
+  }
+}
+// 在事件块上三击：打开修改窗口（单击仅阻止冒泡，避免误触发新建）
+var editClick = { id:"", n:0, t:0, timer:null };
+function eventClick(e, id){
+  e.cancelBubble = true;
+  var now = new Date().getTime();
+  if(editClick.id === id && now - editClick.t < 400){ editClick.n++; }
+  else { editClick.n = 1; editClick.id = id; }
+  editClick.t = now;
+  if(editClick.timer){ clearTimeout(editClick.timer); }
+  editClick.timer = setTimeout(function(){ editClick.n = 0; }, 400);
+  if(editClick.n >= 3){
+    editClick.n = 0;
+    openEditModal(id);
+  }
+}
+
+// ---------- 新建/编辑弹窗 ----------
+function openModal(key){
+  state.modalKey = key;
+  state.editingRec = null;
+  var info = parseKey(key);
+  $("dlgTitle").innerText = "新建待办  " + info.y + "年" + (info.m + 1) + "月" + info.d + "日 " + weekCn(info.y, info.m, info.d);
+  $("evText").value = "";
+  $("evTime").value = "";
+  $("evRepeat").value = "none";
+  $("repeatCount").value = "1";
+  $("repeatCount").disabled = true;
+  $("repeatBox").style.display = "block";
+  $("countBox").style.display = "block";
+  hideMenus();
+  $("mask").style.display = "block";
+  $("evText").focus();
+}
+function openEditModal(id){
+  var rec = state.reg[id];
+  if(!rec){ return; }
+  state.modalKey = rec.key;
+  state.editingRec = rec;
+  var info = parseKey(rec.key);
+  $("dlgTitle").innerText = "修改待办  " + info.y + "年" + (info.m + 1) + "月" + info.d + "日 " + weekCn(info.y, info.m, info.d);
+  $("evText").value = rec.text;
+  $("evTime").value = rec.time;
+  $("repeatBox").style.display = "none";
+  $("countBox").style.display = "none";
+  hideMenus();
+  $("mask").style.display = "block";
+  $("evText").focus();
+}
+function closeModal(){
+  $("mask").style.display = "none";
+  state.modalKey = null;
+  state.editingRec = null;
+}
+function saveModal(){
+  if(!state.modalKey){ return; }
+  var text = $("evText").value.replace(/^\s+|\s+$/g, "");
+  if(!text){
+    alert("请输入待办内容");
+    $("evText").focus();
+    return;
+  }
+  var time = parseTime($("evTime").value);
+  if(time === null){
+    alert("时间格式不正确，请按 HH:MM 填写，例如 14:00；也可以留空");
+    $("evTime").focus();
+    return;
+  }
+  // 修改已有事件
+  if(state.editingRec){
+    try{
+      updateEvent(state.editingRec, time, text);
+      closeModal();
+      render();
+    }catch(err){
+      alert("保存失败：" + err.message);
+    }
+    return;
+  }
+  // 新建（含批量重复）
+  var repeat = $("evRepeat").value;
+  var count = 1;
+  if(repeat !== "none"){
+    count = parseInt($("repeatCount").value, 10);
+    if(isNaN(count) || count < 1){ count = 1; }
+    if(count > 99){ count = 99; }
+  }
+  createBatch(state.modalKey, time, text, repeat, count);
+  var info = parseKey(state.modalKey);
+  closeModal();
+  if(info.y !== state.viewY || info.m !== state.viewM){
+    gotoMonth(info.y, info.m);
+  }else{
+    render();
+  }
+}
+
+// ---------- 右键菜单 ----------
+function closestTd(el){
+  while(el && el.tagName !== "TD"){ el = el.parentNode; }
+  return el;
+}
+function evtContext(e, id){
+  e.cancelBubble = true;
+  e.returnValue = false;
+  if(e.preventDefault){ e.preventDefault(); }
+  state.ctxId = id;
+  var menu = $("ctxMenu");
+  menu.style.display = "block";
+  var x = e.clientX, y = e.clientY;
+  if(x + 150 > document.documentElement.clientWidth){ x -= 140; }
+  if(y + 90 > document.documentElement.clientHeight){ y -= 80; }
+  menu.style.left = x + "px";
+  menu.style.top = y + "px";
+}
+function hideMenus(){
+  $("ctxMenu").style.display = "none";
+  $("settingsMenu").style.display = "none";
+}
+
+// ---------- 事件拖拽：移动 / Ctrl 复制 / 拖到顶栏删除 ----------
+function evtDragStart(e, id){
+  e.dataTransfer.effectAllowed = "copyMove";
+  e.dataTransfer.setData("Text", id);
+}
+function evtDragEnd(){
+  $("titleBar").className = $("titleBar").className.replace(/trash-on/g, "").replace(/\s+$/g, "");
+}
+function cellDragOver(e){
+  e.returnValue = false;
+  if(e.preventDefault){ e.preventDefault(); }
+  e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+  var td = closestTd(e.srcElement);
+  if(td && td.className.indexOf("dragover") < 0){ td.className += " dragover"; }
+}
+function cellDragLeave(e){
+  var td = closestTd(e.srcElement);
+  if(td){ td.className = td.className.replace(/dragover/g, "").replace(/\s+$/g, ""); }
+}
+function cellDrop(e, key){
+  if(e.preventDefault){ e.preventDefault(); }
+  e.returnValue = false;
+  var td = closestTd(e.srcElement);
+  if(td){ td.className = td.className.replace(/dragover/g, "").replace(/\s+$/g, ""); }
+  var id = e.dataTransfer.getData("Text");
+  var rec = state.reg[id];
+  if(rec){
+    try{
+      if(e.ctrlKey){ copyEventTo(rec, key); }
+      else { moveEvent(rec, key); }
+      render();
+    }catch(err){
+      alert("拖拽操作失败：" + err.message);
+    }
+  }
+}
+// 标题栏作为回收区（注意：IE 下 dropEffect 不能设 none，否则不会触发 drop）
+function barDragOver(e){
+  e.returnValue = false;
+  if(e.preventDefault){ e.preventDefault(); }
+  if(e.dataTransfer){ e.dataTransfer.dropEffect = "move"; }
+  if($("titleBar").className.indexOf("trash-on") < 0){ $("titleBar").className += " trash-on"; }
+}
+function barDragLeave(e){
+  e = e || window.event;
+  // 在标题栏内部子元素间移动时不要隐藏，避免提示条反复闪烁
+  var rt = e.relatedTarget || e.fromElement || null;
+  var bar = $("titleBar");
+  if(rt && bar.contains && bar.contains(rt)){ return; }
+  // 取不到关联目标时交给 dragend 兜底清理，这里也不隐藏，防止抖动
+  if(!rt){ return; }
+  bar.className = bar.className.replace(/trash-on/g, "").replace(/\s+$/g, "");
+}
+function barDrop(e){
+  if(e.preventDefault){ e.preventDefault(); }
+  e.returnValue = false;
+  barDragLeave();
+  var id = e.dataTransfer.getData("Text");
+  var rec = state.reg[id];
+  if(rec && window.confirm("确定删除这条待办吗？\n" + rec.text)){
+    deleteEvent(rec);
+    render();
+  }
+}
+
+// ---------- 设置菜单 ----------
+function refreshMenuState(){
+  $("miAuto").innerText = (isAutoStart() ? "√ " : "") + "开机自动启动";
+}
+function toggleSettings(e){
+  e.cancelBubble = true;
+  refreshMenuState();
+  var menu = $("settingsMenu");
+  var show = menu.style.display !== "block";
+  hideMenus();
+  if(show){
+    menu.style.display = "block";
+    // 齿轮在右上角的独立定位容器内，offsetLeft 不是相对窗口，故按窗口宽度右对齐
+    var mw = menu.offsetWidth || 168;
+    menu.style.left = (document.documentElement.clientWidth - mw - 10) + "px";
+    menu.style.top = "52px";
+  }
+}
+
+// ---------- 事件绑定 ----------
+function bindEvents(){
+  $("btnPrev").onclick = function(){
+    var d = new Date(state.viewY, state.viewM - 1, 1);
+    gotoMonth(d.getFullYear(), d.getMonth());
+  };
+  $("btnNext").onclick = function(){
+    var d = new Date(state.viewY, state.viewM + 1, 1);
+    gotoMonth(d.getFullYear(), d.getMonth());
+  };
+  $("btnToday").onclick = gotoToday;
+  $("btnAdd").onclick = function(){ openModal(todayKey()); };
+  $("btnGear").onclick = toggleSettings;
+
+  $("btnSave").onclick = saveModal;
+  $("btnCancel").onclick = closeModal;
+  $("evRepeat").onchange = function(){
+    var dis = this.value === "none";
+    $("repeatCount").disabled = dis;
+    if(dis){ $("repeatCount").value = "1"; }
+    else if(this.value === "week"){ $("repeatCount").value = "4"; }
+    else if(this.value === "month"){ $("repeatCount").value = "12"; }
+    else { $("repeatCount").value = "3"; }
+  };
+
+  $("miCopy").onclick = function(){
+    var rec = state.reg[state.ctxId];
+    if(rec){ copyEvent(rec); render(); }
+    hideMenus();
+  };
+  $("miDelete").onclick = function(){
+    var rec = state.reg[state.ctxId];
+    if(rec && window.confirm("确定删除这条待办吗？\n" + rec.text)){
+      deleteEvent(rec);
+      render();
+    }
+    hideMenus();
+  };
+  $("miAuto").onclick = function(){
+    try{
+      var turnOn = !isAutoStart();
+      setAutoStart(turnOn);
+      refreshMenuState();
+      if(turnOn){
+        alert("已设置开机自动启动（单一注册表启动项，开机只会打开一个日历窗口）。\r\n\r\n" +
+              "旧版本若设置过启动文件夹快捷方式，已自动清理，不会再弹出第二个窗口。\r\n" +
+              "若重启后没有自动打开，请按 Ctrl+Shift+Esc 打开任务管理器，在“启动应用”页\r\n" +
+              "确认“DesktopCalendar”未被禁用；并确认本软件在解压后的固定文件夹中运行，\r\n" +
+              "而不是直接在压缩包内运行。");
+      }else{
+        alert("已取消开机自动启动");
+      }
+    }catch(err){ alert("设置失败：" + err.message); }
+  };
+  $("miDiag").onclick = function(){
+    hideMenus();
+    var mark = function(ok){ return ok ? "[存在]" : "[缺失]"; };
+    var rv = readRunValue();
+    var msg =
+      "开机自启诊断信息（如重启后不启动，请把本窗口截图反馈）：\r\n" +
+      "----------------------------------------\r\n" +
+      "1. 程序文件 " + mark(FSO.FileExists(APP_PATH)) + "\r\n   " + APP_PATH + "\r\n" +
+      "2. 注册表 Run 启动项（唯一开机通道）" + mark(!!rv) + "\r\n   " + (rv || "(空)") + "\r\n" +
+      "3. 旧版启动文件夹快捷方式（应为[缺失]）" + mark(FSO.FileExists(LNK_PATH)) + "\r\n   " + LNK_PATH + "\r\n" +
+      "----------------------------------------\r\n" +
+      "当前状态判定：" + (isAutoStart() ? "已开启" : "未开启") + "\r\n" +
+      "排查建议：先确认第 1 项[存在]且路径完整（含盘符与 calendar.hta）；重启后若仍\r\n" +
+      "不启动，请打开软件目录下 hta_log.txt，看最后一行时间是否为本次开机时间——是则\r\n" +
+      "程序已启动（窗口被置底或移出屏幕），否则说明启动命令被系统拦截，请检查任务管理\r\n" +
+      "器启动页是否被禁用，或安全软件是否拦截。";
+    alert(msg);
+  };
+  $("miNotesSet").onclick = function(){
+    hideMenus();
+    chooseNotesDir();
+  };
+  $("miNotesDefault").onclick = function(){
+    hideMenus();
+    resetNotesDir();
+  };
+  $("miOpenNotes").onclick = function(){
+    try{
+      ensureFolder(NOTES_DIR);
+      WSH.Run("explorer.exe \"" + NOTES_DIR + "\"", 1, false);
+    }catch(err){ alert("打开失败：" + err.message); }
+    hideMenus();
+  };
+  $("miAbout").onclick = function(){
+    alert("桌面日历（绿色版）\r\n\r\n· 日期格三击：新建待办；事件上三击：修改\r\n· 右键事件：复制 / 删除\r\n· 拖拽事件改期，按住 Ctrl 拖拽为复制\r\n· 拖到顶部标题栏可删除\r\n· 待办文件保存在：" + NOTES_DIR);
+    hideMenus();
+  };
+  $("miExit").onclick = function(){
+    saveConfig();
+    window.close();
+  };
+
+  // 标题栏回收站拖放
+  var bar = $("titleBar");
+  bar.ondragenter = barDragOver;
+  bar.ondragover = barDragOver;
+  bar.ondragleave = barDragLeave;
+  bar.ondrop = barDrop;
+
+  document.onclick = function(){ hideMenus(); };
+  window.onresize = function(){ try{ fixRowHeight(); adjustCells(); }catch(err){ htaLog("resize layout error: " + err.message); } };
+  // 全局屏蔽系统默认右键菜单，只保留自定义菜单
+  document.oncontextmenu = function(e){
+    e = e || window.event;
+    e.returnValue = false;
+    if(e.preventDefault){ e.preventDefault(); }
+    return false;
+  };
+  document.onkeydown = function(e){
+    e = e || window.event;
+    if(e.keyCode === 27){ closeModal(); hideMenus(); }
+    else if(e.keyCode === 13 && $("mask").style.display === "block"){ saveModal(); }
+  };
+}
+/* ===PART6 窗口移动缩放与初始化=== */
+var MIN_W = 720, MIN_H = 460;
+var winDrag = false, rzDir = null, grabDX = 0, grabDY = 0, captureEl = null, rz0 = null;
+
+function initWindowControl(){
+  var bar = $("titleBar");
+  bar.onmousedown = function(e){
+    e = e || window.event;
+    // 按钮内可能含 SVG 子元素，需向上查找确认点击是否落在按钮上
+    var hit = e.srcElement;
+    while(hit && hit.tagName !== "BUTTON"){ hit = hit.parentNode; }
+    if(hit && hit.tagName === "BUTTON"){ return; }
+    winDrag = true;
+    grabDX = e.screenX - window.screenX;
+    grabDY = e.screenY - window.screenY;
+    captureEl = bar;
+    if(bar.setCapture){ bar.setCapture(); }
+  };
+  // 四边四角绑定缩放
+  var zones = document.getElementsByTagName("div");
+  for(var i = 0; i < zones.length; i++){
+    var z = zones[i];
+    if(z.className.indexOf("rz ") === 0 || z.className === "rz"){
+      z.onmousedown = function(e){
+        e = e || window.event;
+        e.cancelBubble = true;
+        rzDir = this.getAttribute("data-dir");
+        var w0 = document.documentElement.offsetWidth;
+        var h0 = document.documentElement.offsetHeight;
+        rz0 = {
+          x:e.screenX, y:e.screenY,
+          l:window.screenX, t:window.screenY, w:w0, h:h0,
+          r:window.screenX + w0, b:window.screenY + h0
+        };
+        captureEl = this;
+        if(this.setCapture){ this.setCapture(); }
+      };
+    }
+  }
+  document.onmousemove = function(e){
+    e = e || window.event;
+    if(winDrag){
+      window.moveTo(e.screenX - grabDX, e.screenY - grabDY);
+    }else if(rzDir){
+      var dx = e.screenX - rz0.x, dy = e.screenY - rz0.y;
+      var nl = rz0.l, nt = rz0.t, nw = rz0.w, nh = rz0.h;
+      if(rzDir.indexOf("r") >= 0){ nw = rz0.w + dx; }
+      if(rzDir.indexOf("b") >= 0){ nh = rz0.h + dy; }
+      if(rzDir.indexOf("l") >= 0){ nw = rz0.w - dx; }
+      if(rzDir.indexOf("t") >= 0){ nh = rz0.h - dy; }
+      if(nw < MIN_W){ nw = MIN_W; }
+      if(nh < MIN_H){ nh = MIN_H; }
+      if(rzDir.indexOf("l") >= 0){ nl = rz0.r - nw; }
+      if(rzDir.indexOf("t") >= 0){ nt = rz0.b - nh; }
+      window.moveTo(nl, nt);
+      window.resizeTo(nw, nh);
+    }
+  };
+  document.onmouseup = function(){
+    if(winDrag || rzDir){ saveConfig(); }
+    winDrag = false;
+    rzDir = null;
+    rz0 = null;
+    try{ if(captureEl && captureEl.releaseCapture){ captureEl.releaseCapture(); } }catch(e){}
+    captureEl = null;
+  };
+}
+
+// 跨午夜自动刷新“今天”高亮
+var lastDayKey = todayKey();
+function initDayWatcher(){
+  setInterval(function(){
+    var k = todayKey();
+    if(k !== lastDayKey){
+      lastDayKey = k;
+      gotoToday();
+    }
+  }, 60000);
+}
+
+window.onload = function(){
+  // 单实例裁决：正常开机只有注册表一个启动通道、只会有一个进程；
+  // 这里主要兜底手动重复双击，后启动者在渲染任何内容前退出
+  if(ensureSingleInstance()){
+    try{ htaLog("duplicate instance detected, self closing"); }catch(eLog){}
+    window.close();
+    return;
+  }
+  // 先读 config.ini（含 notesdir），再确定实际 notes 数据目录并建目录
+  loadConfig();
+  NOTES_DIR = resolveNotesDir();
+  ensureFolder(NOTES_DIR);
+  // 收敛旧版双通道自启：注册表存在时删掉遗留 lnk，保证下次开机单进程单窗口
+  reconcileAutostart();
+  htaLog("startup, app=" + APP_PATH + " notes=" + NOTES_DIR);
+  if(/\\(Temp|tmp|Temporary Internet Files)\\/i.test(APP_PATH) ||
+     /\\AppData\\Local\\(Temp|Packages)\\/i.test(APP_PATH)){
+    alert("检测到程序正在压缩包或系统临时目录中运行。\r\n\r\n请先关闭本窗口，把整个文件夹解压到本地磁盘（如桌面、D 盘）后，再双击“calendar.hta”运行，否则待办文件会保存在临时目录，不易查找且可能被系统清理。");
+  }
+  applyWindowRect();
+  renderHead();
+  render();
+  bindEvents();
+  initWindowControl();
+  refreshMenuState();
+  initDayWatcher();
+  applyDesktopMode(config.mode, false);
+  settleOffscreen();
+  setTimeout(settleOffscreen, 120);
+  setTimeout(settleOffscreen, 350);
+  // 等到置底脚本在屏外完成去框（或 2.7 秒兜底）后，一次性移入最终位置，露面即成品窗口
+  beginRevealWatch();
+};
+</script>
+</body>
+</html>
